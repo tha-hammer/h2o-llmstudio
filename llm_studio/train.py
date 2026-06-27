@@ -19,7 +19,6 @@ from collections.abc import Callable
 from distutils import util
 from typing import Any
 
-import deepspeed
 import numpy as np
 import pandas as pd
 import torch
@@ -76,6 +75,18 @@ from llm_studio.src.utils.utils import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _require_deepspeed():
+    try:
+        import deepspeed
+    except Exception as e:
+        raise LLMTrainingException(
+            "DeepSpeed could not be imported. If DeepSpeed is enabled, install a "
+            "compatible CUDA Toolkit and set CUDA_HOME."
+        ) from e
+
+    return deepspeed
 
 
 def run_eval(
@@ -495,7 +506,7 @@ def run(cfg: DefaultConfigProblemBase) -> float:
     if cfg.environment._distributed:
         cfg.environment._device = "cuda:%d" % cfg.environment._local_rank
         if cfg.environment.use_deepspeed:
-            deepspeed.init_distributed()
+            _require_deepspeed().init_distributed()
         else:
             torch.distributed.init_process_group(backend="nccl", init_method="env://")
         cfg.environment._cpu_comm = torch.distributed.new_group(backend="gloo")
