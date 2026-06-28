@@ -7,12 +7,9 @@ from collections import OrderedDict
 from typing import Any
 
 import coolname
-import deepspeed
 import numpy as np
 import torch
 import transformers
-from deepspeed.runtime.dataloader import DeepSpeedDataLoader
-from deepspeed.utils.zero_to_fp32 import get_fp32_state_dict_from_zero_checkpoint
 from peft import LoraConfig, PeftModel, get_peft_model
 from torch.cuda.amp import autocast
 from torch.nn.parallel import DistributedDataParallel
@@ -44,6 +41,18 @@ from llm_studio.src.utils.logging_utils import TqdmToLogger
 from llm_studio.src.utils.utils import save_pickle
 
 logger = logging.getLogger(__name__)
+
+
+def _require_deepspeed():
+    try:
+        import deepspeed
+    except Exception as e:
+        raise LLMModelException(
+            "DeepSpeed could not be imported. If DeepSpeed is enabled, install a "
+            "compatible CUDA Toolkit and set CUDA_HOME."
+        ) from e
+
+    return deepspeed
 
 
 def unwrap_model(model):
@@ -147,6 +156,11 @@ def save_checkpoint(
             )
             model.save_checkpoint(os.path.join(path, "ds_checkpoint"))
             if cfg.environment._local_rank == 0:
+                _require_deepspeed()
+                from deepspeed.utils.zero_to_fp32 import (  # noqa: PLC0415
+                    get_fp32_state_dict_from_zero_checkpoint,
+                )
+
                 # load to cpu
                 state_dict = get_fp32_state_dict_from_zero_checkpoint(
                     os.path.join(path, "ds_checkpoint")
@@ -362,6 +376,9 @@ def wrap_model_distributed(
     cfg: DefaultConfigProblemBase,
 ):
     if cfg.environment.use_deepspeed:
+        deepspeed = _require_deepspeed()
+        from deepspeed.runtime.dataloader import DeepSpeedDataLoader  # noqa: PLC0415
+
         ds_config = get_ds_config(cfg)
         if not cfg.training.lora:
             ds_engine, optimizer, train_dataloader, lr_scheduler = deepspeed.initialize(

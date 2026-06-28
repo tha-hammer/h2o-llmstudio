@@ -6,6 +6,19 @@ PWD = $(shell pwd)
 DOCKER_IMAGE ?= h2oairelease/h2oai-llmstudio-app:nightly
 APP_VERSION=$(shell sed -n 's/^version = //p' pyproject.toml | tr -d '"')
 
+ifeq ($(strip $(CUDA_HOME)),)
+    CUDA_HOME := $(shell if [ -x /usr/local/cuda/bin/nvcc ]; then echo /usr/local/cuda; fi)
+endif
+
+ifeq ($(strip $(NVCC)),)
+    NVCC := $(shell if [ -n "$(CUDA_HOME)" ] && [ -x "$(CUDA_HOME)/bin/nvcc" ]; then echo "$(CUDA_HOME)/bin/nvcc"; elif command -v nvcc >/dev/null 2>&1; then command -v nvcc; fi)
+endif
+
+export CUDA_HOME
+ifneq ($(strip $(CUDA_HOME)),)
+    export PATH := $(CUDA_HOME)/bin:$(PATH)
+endif
+
 ifeq ($(origin H2O_LLM_STUDIO_WORKDIR), environment)
     WORKDIR := $(H2O_LLM_STUDIO_WORKDIR)
 else
@@ -25,12 +38,24 @@ uv:
 .PHONY: setup
 setup: uv  # Install dependencies
 	$(UV) sync --frozen --no-dev
-	-$(UV) sync --frozen --no-dev --extra flash
+	@if [ -n "$(NVCC)" ]; then \
+		echo "Installing optional flash-attn extra with CUDA_HOME=$(CUDA_HOME)."; \
+		$(UV) sync --frozen --no-dev --extra flash; \
+	else \
+		echo "Skipping optional flash-attn extra because nvcc was not found."; \
+		echo "Install the CUDA Toolkit and set CUDA_HOME if you need FlashAttention."; \
+	fi
 
 .PHONY: setup-dev
 setup-dev: uv  # Install dependencies including dev dependencies
 	$(UV) sync --frozen --group dev
-	-$(UV) sync --frozen --group dev --extra flash
+	@if [ -n "$(NVCC)" ]; then \
+		echo "Installing optional flash-attn extra with CUDA_HOME=$(CUDA_HOME)."; \
+		$(UV) sync --frozen --group dev --extra flash; \
+	else \
+		echo "Skipping optional flash-attn extra because nvcc was not found."; \
+		echo "Install the CUDA Toolkit and set CUDA_HOME if you need FlashAttention."; \
+	fi
 	$(UV) run playwright install
 
 clean-env:
@@ -142,6 +167,7 @@ test-ui-github-actions: reports setup-dev
 
 .PHONY: wave
 wave:
+	mkdir -p "$(WORKDIR)/output/download"
 	HF_HUB_DISABLE_TELEMETRY=1 \
 	H2O_WAVE_APP_ACCESS_KEY_ID=dev \
 	H2O_WAVE_APP_ACCESS_KEY_SECRET=dev \
@@ -153,7 +179,8 @@ wave:
 
 .PHONY: llmstudio
 llmstudio:
-	nvidia-smi && \
+	nvidia-smi
+	mkdir -p "$(WORKDIR)/output/download"
 	HF_HUB_DISABLE_TELEMETRY=1 \
 	H2O_WAVE_MAX_REQUEST_SIZE=25MB \
 	H2O_WAVE_NO_LOG=true \
