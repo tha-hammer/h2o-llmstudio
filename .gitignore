@@ -8,6 +8,7 @@ tmp/
 data/
 examples/data_oasst2
 examples/output_oasst2
+examples/data_rust
 data_old/
 tests_tmp/
 subs/
